@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Jogo de Labirinto com Névoa Permanente</title>
+    <style>
+        body {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background-color: #f0f0f0;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            border: 2px solid #000;
+            background-color: #fff;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.2);
+        }
+        .instructions {
+            margin-top: 10px;
+            text-align: center;
+            color: #333;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="gameCanvas" width="400" height="400"></canvas>
+    <div class="instructions">
+        Use setas/WASD para mover o bloco azul até o círculo verde.<br>
+        Visão limitada (raio 2): área brilhante ao redor; resto sempre escuro (névoa permanente).<br>
+        1,2,3: Nível | R: Reiniciar
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Configurações
+        const tileSize = 40;
+        const rows = 10;
+        const cols = 10;
+        const visibilityRadius = 2; // Área de visão diminuída (era 3)
+
+        // Níveis
+        const levels = [
+            {
+                maze: [
+                    [1,1,1,1,1,1,1,1,1,1],
+                    [1,0,0,0,1,0,1,0,0,1],
+                    [1,1,1,0,1,0,1,0,1,1],
+                    [1,0,0,0,0,0,0,0,0,1],
+                    [1,0,1,1,1,1,1,1,0,1],
+                    [1,0,0,0,1,0,0,1,0,1],
+                    [1,1,1,0,1,0,1,1,0,1],
+                    [1,0,0,0,0,0,0,0,0,1],
+                    [1,0,1,1,1,1,1,1,1,1],
+                    [1,0,0,0,0,0,0,0,0,1]
+                ],
+                start: { row: 1, col: 1 },
+                goal: { row: 9, col: 8 }
+            },
+            {
+                maze: [
+                    [1,1,1,1,1,1,1,1,1,1],
+                    [1,0,0,0,0,0,0,1,0,1],
+                    [1,1,1,1,1,0,1,1,0,1],
+                    [1,0,0,0,1,0,0,0,0,1],
+                    [1,0,1,1,1,1,1,1,0,1],
+                    [1,0,0,0,0,1,0,0,0,1],
+                    [1,1,1,0,0,1,1,1,0,1],
+                    [1,0,0,0,1,0,0,0,0,1],
+                    [1,0,1,1,1,0,1,1,1,1],
+                    [1,0,0,0,0,0,0,0,0,1]
+                ],
+                start: { row: 1, col: 1 },
+                goal: { row: 9, col: 8 }
+            },
+            {
+                maze: [
+                    [1,1,1,1,1,1,1,1,1,1],
+                    [1,0,1,0,0,0,1,0,1,1],
+                    [1,0,0,1,1,0,1,0,0,1],
+                    [1,1,0,0,1,0,0,1,0,1],
+                    [1,0,0,1,1,1,0,1,0,1],
+                    [1,0,1,0,0,0,1,0,1,1],
+                    [1,0,0,1,1,0,0,0,0,1],
+                    [1,1,0,1,0,1,1,1,0,1],
+                    [1,0,0,0,0,0,1,0,0,1],
+                    [1,1,1,1,1,0,0,0,0,1]
+                ],
+                start: { row: 1, col: 1 },
+                goal: { row: 9, col: 5 }
+            }
+        ];
+
+        let currentLevel = 0;
+        let currentMaze = [];
+        let player = { row: 0, col: 0 };
+        let goal = { row: 0, col: 0 };
+
+        // Carrega nível
+        function loadLevel(levelIndex) {
+            if (levelIndex < 0 || levelIndex >= levels.length) return;
+            currentLevel = levelIndex;
+            currentMaze = levels[levelIndex].maze;
+            player.row = levels[levelIndex].start.row;
+            player.col = levels[levelIndex].start.col;
+            goal.row = levels[levelIndex].goal.row;
+            goal.col = levels[levelIndex].goal.col;
+            update();
+        }
+
+        // Line of Sight (Bresenham melhorado com bounds check)
+        function canSee(fr, fc, tr, tc, maze) {
+            if (fr === tr && fc === tc) return true;
+            const dx = Math.abs(tc - fc);
+            const dy = Math.abs(tr - fr);
+            let sx = fc < tc ? 1 : (fc > tc ? -1 : 0);
+            let sy = fr < tr ? 1 : (fr > tr ? -1 : 0);
+            let err = dx - dy;
+            let curRow = fr;
+            let curCol = fc;
+            while (true) {
+                const e2 = 2 * err;
+                if (e2 > -dy) {
+                    err -= dy;
+                    curCol += sx;
+                }
+                if (e2 < dx) {
+                    err += dx;
+                    curRow += sy;
+                }
+                // Bounds check
+                if (curRow < 0 || curRow >= rows || curCol < 0 || curCol >= cols) {
+                    return false;
+                }
+                if (curRow === tr && curCol === tc) {
+                    return true;
+                }
+                if (maze[curRow][curCol] === 1) {
+                    return false;
+                }
+            }
+        }
+
+        // Computa tiles visíveis
+        function computeVisible() {
+            const visible = Array.from({length: rows}, () => Array(cols).fill(false));
+            const pr = player.row;
+            const pc = player.col;
+            visible[pr][pc] = true;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const dist = Math.abs(r - pr) + Math.abs(c - pc);
+                    if (dist <= visibilityRadius && canSee(pr, pc, r, c, currentMaze)) {
+                        visible[r][c] = true;
+                    }
+                }
+            }
+            return visible;
+        }
+
+        // Desenha labirinto: visível = brilhante; resto = escuro permanente
+        function drawMaze(visible) {
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    let fillStyle;
+                    if (visible[r][c]) {
+                        // Visível: brilhante
+                        fillStyle = currentMaze[r][c] === 1 ? '#333' : '#fff';
+                    } else {
+                        // Resto sempre escuro (sem "explorado fosco")
+                        fillStyle = '#111';
+                    }
+                    ctx.fillStyle = fillStyle;
+                    ctx.fillRect(c * tileSize, r * tileSize, tileSize, tileSize);
+
+                    // Bordas só em visível
+                    if (visible[r][c]) {
+                        ctx.strokeStyle = '#ccc';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(c * tileSize, r * tileSize, tileSize, tileSize);
+                    }
+                }
+            }
+        }
+
+        // Jogador
+        function drawPlayer() {
+            ctx.fillStyle = '#00f';
+            ctx.shadowColor = 'rgba(0,0,255,0.5)';
+            ctx.shadowBlur = 10;
+            ctx.fillRect(player.col * tileSize + 4, player.row * tileSize + 4, tileSize - 8, tileSize - 8);
+            ctx.shadowBlur = 0;
+        }
+
+        // Objetivo (só se visível agora)
+        function drawGoal(visible) {
+            if (!visible[goal.row][goal.col]) return;
+            ctx.shadowColor = 'rgba(0,255,0,0.5)';
+            ctx.shadowBlur = 15;
+            ctx.fillStyle = '#0f0';
+            ctx.beginPath();
+            ctx.arc(goal.col * tileSize + tileSize / 2, goal.row * tileSize + tileSize / 2, tileSize / 3, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.shadowBlur = 0;
+        }
+
+        // Atualiza
+        function update() {
+            const visible = computeVisible();
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawMaze(visible);
+            drawGoal(visible);
+            drawPlayer();
+
+            // UI
+            ctx.fillStyle = '#000';
+            ctx.font = 'bold 24px Arial';
+            ctx.textAlign = 'left';
+            ctx.fillText(`Nível: ${currentLevel + 1} / ${levels.length}`, 10, 30);
+            ctx.textAlign = 'center';
+            ctx.font = 'bold 14px Arial';
+            ctx.fillText('← ↑ ↓ → / WASD | 1-3 Nível | R Reiniciar', canvas.width / 2, canvas.height - 10);
+
+            // Vitória
+            if (player.row === goal.row && player.col === goal.col) {
+                setTimeout(() => nextLevel(), 800);
+            }
+        }
+
+        // Próximo nível
+        function nextLevel() {
+            if (currentLevel < levels.length - 1) {
+                loadLevel(currentLevel + 1);
+            } else {
+                alert('🎉 Parabéns! Você completou todos os níveis! Reiniciando...');
+                loadLevel(0);
+            }
+        }
+
+        // Movimentação válida
+        function isValidMove(newRow, newCol) {
+            return newRow >= 0 && newRow < rows && newCol >= 0 && newCol < cols && currentMaze[newRow][newCol] === 0;
+        }
+
+        // Teclado
+        document.addEventListener('keydown', (event) => {
+            event.preventDefault();
+            let newRow = player.row;
+            let newCol = player.col;
+
+            switch (event.key) {
+                case 'ArrowUp':
+                case 'w':
+                case 'W':
+                    newRow--;
+                    break;
+                case 'ArrowDown':
+                case 's':
+                case 'S':
+                    newRow++;
+                    break;
+                case 'ArrowLeft':
+                case 'a':
+                case 'A':
+                    newCol--;
+                    break;
+                case 'ArrowRight':
+                case 'd':
+                case 'D':
+                    newCol++;
+                    break;
+                case '1':
+                case '2':
+                case '3':
+                    loadLevel(parseInt(event.key) - 1);
+                    return;
+                case 'r':
+                case 'R':
+                    loadLevel(currentLevel);
+                    return;
+                default:
+                    return;
+            }
+
+            if (isValidMove(newRow, newCol)) {
+                player.row = newRow;
+                player.col = newCol;
+                update();
+            }
+        });
+
+        // Inicia
+        loadLevel(0);
+    </script>
+</body>
+</html>
